@@ -170,6 +170,13 @@
 
 ---
 
+## 📜 法律聲明與政策 (Legal & Policies)
+
+- [服務條款 (Terms of Service)](TERMS_OF_SERVICE.md)
+- [隱私權政策 (Privacy Policy)](PRIVACY_POLICY.md)
+
+---
+
 ## 📄 開源授權 (License)
 
 本專案採用 [MIT License](LICENSE) 授權開放。歡迎自由 Fork、提交 PR 與參與貢獻！

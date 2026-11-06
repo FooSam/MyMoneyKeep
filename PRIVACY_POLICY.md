@@ -58,4 +58,5 @@
 我們可能會適時更新本隱私權政策。重大變更將於本 GitHub 頁面及 App 更新說明中公告。若您對本隱私權政策有任何疑問或建議，歡迎透過以下方式聯絡我們：
 
 - **電子郵件**：foo.sam@gmail.com
+- **服務條款**：[服務條款 (Terms of Service)](TERMS_OF_SERVICE.md)
 - **GitHub 專案倉庫**：https://github.com/FooSam/MyMoneyKeep
