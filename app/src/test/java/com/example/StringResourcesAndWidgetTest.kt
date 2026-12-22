@@ -49,6 +49,15 @@ class StringResourcesAndWidgetTest {
             val widgetRecordAction = res.getString(R.string.widget_btn_record_action)
             assertTrue("Widget calc action should not be empty for $lang", widgetCalcAction.isNotBlank())
             assertTrue("Widget record action should not be empty for $lang", widgetRecordAction.isNotBlank())
+
+            // 驗證 7 種介面主題多國語系字串
+            assertTrue(res.getString(R.string.sync_theme_light).isNotBlank())
+            assertTrue(res.getString(R.string.sync_theme_dark).isNotBlank())
+            assertTrue(res.getString(R.string.sync_theme_mechanical).isNotBlank())
+            assertTrue(res.getString(R.string.sync_theme_cute).isNotBlank())
+            assertTrue(res.getString(R.string.sync_theme_sunny).isNotBlank())
+            assertTrue(res.getString(R.string.sync_theme_student).isNotBlank())
+            assertTrue(res.getString(R.string.sync_theme_official).isNotBlank())
         }
     }
 

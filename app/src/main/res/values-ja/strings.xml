@@ -202,4 +202,12 @@
     <string name="widget_btn_calc_label">🧮 為替</string>
     <string name="widget_btn_calc_action">🧮 為替換算</string>
     <string name="widget_btn_record_action">🎙️ 音声記帳</string>
+    <!-- Theme Names -->
+    <string name="sync_theme_light">ライト (標準)</string>
+    <string name="sync_theme_dark">ダーク</string>
+    <string name="sync_theme_mechanical">メカニカル</string>
+    <string name="sync_theme_cute">キュート</string>
+    <string name="sync_theme_sunny">サニー</string>
+    <string name="sync_theme_student">スチューデント</string>
+    <string name="sync_theme_official">ビジネス</string>
 </resources>

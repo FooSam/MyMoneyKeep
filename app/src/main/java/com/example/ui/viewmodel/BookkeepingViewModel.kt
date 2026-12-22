@@ -27,6 +27,7 @@ import com.example.data.repository.TransactionRepository
 import com.example.data.sync.GoogleDriveSyncManager
 import com.example.util.CalculatorEngine
 import com.example.util.DateUtils
+import com.example.util.UserPreferencesManager
 import com.example.widget.MyMoneyKeepWidgetProvider
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -82,9 +83,9 @@ enum class AppCurrency(
         val isNegative = amount < 0
         val absAmount = kotlin.math.abs(amount)
         val formatted = if (decimalPlaces == 0) {
-            "$symbol${absAmount.toLong()}"
+            "$symbol${String.format(java.util.Locale.US, "%,d", kotlin.math.round(absAmount).toLong())}"
         } else {
-            "$symbol${String.format(java.util.Locale.US, "%.2f", absAmount)}"
+            "$symbol${String.format(java.util.Locale.US, "%,.2f", absAmount)}"
         }
         return if (isNegative) "-$formatted" else formatted
     }
@@ -307,21 +308,22 @@ class BookkeepingViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    // Login State Mode
-    private val _loginMode = MutableStateFlow<LoginMode>(
-        if (syncManager.accountState.value.isSignedIn) LoginMode.GOOGLE_USER else LoginMode.UNSET
+    // 統一使用者偏好與自訂類別持久化管理器
+    private val userPrefs = UserPreferencesManager(application)
+
+    // Login State Mode (持久化訪客模式，避免重開 App 重複跳出歡迎頁)
+    private val _loginMode = MutableStateFlow(
+        userPrefs.getLoginMode(syncManager.accountState.value.isSignedIn)
     )
     val loginMode: StateFlow<LoginMode> = _loginMode
 
-    private val prefs = application.getSharedPreferences("mymoneykeep_user_prefs", android.content.Context.MODE_PRIVATE)
-
     // UI States
-    private val _showHomeBalance = MutableStateFlow(prefs.getBoolean("show_home_balance", true))
+    private val _showHomeBalance = MutableStateFlow(userPrefs.getShowHomeBalance())
     val showHomeBalance: StateFlow<Boolean> = _showHomeBalance
 
     fun setShowHomeBalance(show: Boolean) {
         _showHomeBalance.value = show
-        prefs.edit().putBoolean("show_home_balance", show).apply()
+        userPrefs.setShowHomeBalance(show)
     }
 
     private data class ParsedDate(val year: Int, val month: Int, val day: Int)
@@ -358,16 +360,16 @@ class BookkeepingViewModel(application: Application) : AndroidViewModel(applicat
         initialValue = 0.0
     )
 
-    private val _selectedLanguage = MutableStateFlow(AppLanguage.TRADITIONAL_CHINESE)
+    private val _selectedLanguage = MutableStateFlow(userPrefs.getLanguage())
     val selectedLanguage: StateFlow<AppLanguage> = _selectedLanguage
 
-    private val _selectedCurrency = MutableStateFlow(AppCurrency.TWD)
+    private val _selectedCurrency = MutableStateFlow(userPrefs.getCurrency())
     val selectedCurrency: StateFlow<AppCurrency> = _selectedCurrency
 
-    private val _selectedStyleTheme = MutableStateFlow(AppStyleTheme.LIGHT)
+    private val _selectedStyleTheme = MutableStateFlow(userPrefs.getStyleTheme())
     val selectedStyleTheme: StateFlow<AppStyleTheme> = _selectedStyleTheme
 
-    private val _customCategories = MutableStateFlow<List<CustomCategory>>(CustomCategory.DEFAULT_CATEGORIES)
+    private val _customCategories = MutableStateFlow<List<CustomCategory>>(userPrefs.getCustomCategories())
     val customCategories: StateFlow<List<CustomCategory>> = _customCategories
 
     private val _searchQuery = MutableStateFlow("")
@@ -516,20 +518,17 @@ class BookkeepingViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     init {
-        val prefs = getApplication<Application>().getSharedPreferences("app_preferences", Context.MODE_PRIVATE)
-        val savedLangCode = prefs.getString("selected_language_code", "zh-TW")
-        _selectedLanguage.value = AppLanguage.fromCode(savedLangCode)
-
-        val savedCurrencyCode = prefs.getString("selected_currency_code", "TWD") ?: "TWD"
-        val matchedCurrency = AppCurrency.entries.find { it.code == savedCurrencyCode } ?: AppCurrency.TWD
-        _selectedCurrency.value = matchedCurrency
+        val matchedCurrency = _selectedCurrency.value
 
         // 預設目標幣別依據使用者設定之記帳幣別
         _targetCurrency.value = SupportedCurrencies.findByCode(matchedCurrency.code)
 
-        // 接線地端 Gemini Nano (AICore) 第二軌解析器
+        // 接線地端 Gemini Nano (AICore) 第二軌解析器與財務問答器
         parser.onDeviceNanoProvider = { inputText, lang ->
             geminiNanoProvider.parseTransaction(inputText, lang)
+        }
+        chatAgent.onDeviceNanoChatProvider = { question, context, lang ->
+            geminiNanoProvider.askFinancialAdvisor(question, context, lang)
         }
 
         viewModelScope.launch {
@@ -554,15 +553,13 @@ class BookkeepingViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setLanguage(language: AppLanguage) {
         _selectedLanguage.value = language
-        val prefs = getApplication<Application>().getSharedPreferences("app_preferences", Context.MODE_PRIVATE)
-        prefs.edit().putString("selected_language_code", language.code).apply()
+        userPrefs.setLanguage(language)
         MyMoneyKeepWidgetProvider.updateAllWidgets(getApplication())
     }
 
     fun setCurrency(currency: AppCurrency) {
         _selectedCurrency.value = currency
-        val prefs = getApplication<Application>().getSharedPreferences("app_preferences", Context.MODE_PRIVATE)
-        prefs.edit().putString("selected_currency_code", currency.code).apply()
+        userPrefs.setCurrency(currency)
         _targetCurrency.value = SupportedCurrencies.findByCode(currency.code)
         MyMoneyKeepWidgetProvider.updateAllWidgets(getApplication())
         viewModelScope.launch {
@@ -688,6 +685,7 @@ class BookkeepingViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setStyleTheme(theme: AppStyleTheme) {
         _selectedStyleTheme.value = theme
+        userPrefs.setStyleTheme(theme)
     }
 
     fun getCategoryByCode(code: String?): CustomCategory {
@@ -700,20 +698,26 @@ class BookkeepingViewModel(application: Application) : AndroidViewModel(applicat
         if (_customCategories.value.size >= 20) return false
         val newCode = "CAT_${System.currentTimeMillis().toString().takeLast(5)}"
         val newCat = CustomCategory(newCode, name, isIncome, colorHex)
-        _customCategories.value = _customCategories.value + newCat
+        val updated = _customCategories.value + newCat
+        _customCategories.value = updated
+        userPrefs.setCustomCategories(updated)
         return true
     }
 
     fun updateCategory(code: String, name: String, isIncome: Boolean, colorHex: String) {
-        _customCategories.value = _customCategories.value.map { cat ->
+        val updated = _customCategories.value.map { cat ->
             if (cat.code.equals(code, ignoreCase = true)) {
                 cat.copy(name = name, isIncome = isIncome, colorHex = colorHex)
             } else cat
         }
+        _customCategories.value = updated
+        userPrefs.setCustomCategories(updated)
     }
 
     fun deleteCategory(code: String) {
-        _customCategories.value = _customCategories.value.filter { !it.code.equals(code, ignoreCase = true) }
+        val updated = _customCategories.value.filter { !it.code.equals(code, ignoreCase = true) }
+        _customCategories.value = updated
+        userPrefs.setCustomCategories(updated)
     }
 
     fun setSearchQuery(query: String) {
@@ -1008,6 +1012,7 @@ class BookkeepingViewModel(application: Application) : AndroidViewModel(applicat
 
     fun selectGuestMode() {
         _loginMode.value = LoginMode.GUEST
+        userPrefs.setLoginMode(LoginMode.GUEST)
     }
 
     fun loginWithGoogle(retainLocalData: Boolean) {
@@ -1017,12 +1022,14 @@ class BookkeepingViewModel(application: Application) : AndroidViewModel(applicat
             }
             notifyWidgetUpdate()
             _loginMode.value = LoginMode.GOOGLE_USER
+            userPrefs.setLoginMode(LoginMode.GOOGLE_USER)
         }
     }
 
     fun logoutGoogle() {
         syncManager.signOut()
         _loginMode.value = LoginMode.GUEST
+        userPrefs.setLoginMode(LoginMode.GUEST)
     }
 
     fun autoCreateYearlySheetConfig() {

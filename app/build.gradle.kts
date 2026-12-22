@@ -1,5 +1,13 @@
 import groovy.json.JsonSlurper
 import java.io.File
+import java.util.Properties
+
+val localProps = Properties().apply {
+  val localPropsFile = file("${rootDir}/local.properties")
+  if (localPropsFile.exists()) {
+    localPropsFile.inputStream().use { load(it) }
+  }
+}
 
 val versionJsonFile = file("${rootDir}/version.json")
 val versionMap: Map<String, Any> = if (versionJsonFile.exists()) {
@@ -56,20 +64,29 @@ android {
 
   signingConfigs {
     val candidateKeystores = listOfNotNull(
-      System.getenv("KEYSTORE_PATH")?.let { file(it) },
+      System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotBlank() }?.let { file(it) },
+      localProps.getProperty("RELEASE_STORE_FILE")?.takeIf { it.isNotBlank() }?.let { file(it) },
       file("${rootDir}/../../AppKeys/upload-key.jks"),
       file("D:/Work/Sam/Project/AppKeys/upload-key.jks"),
       file("${rootDir}/../AppKeys/upload-key.jks"),
       file("${rootDir}/my-upload-key.jks")
     )
     val keystoreFile = candidateKeystores.firstOrNull { it.exists() }
-      ?: error("FATAL: Release signing keystore (upload-key.jks) not found! Searched: $candidateKeystores")
+    val releaseStorePassword = System.getenv("STORE_PASSWORD")?.takeIf { it.isNotBlank() }
+      ?: localProps.getProperty("RELEASE_STORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    val releaseKeyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() }
+      ?: localProps.getProperty("RELEASE_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+      ?: "upload"
+    val releaseKeyPassword = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+      ?: localProps.getProperty("RELEASE_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
 
-    create("release") {
-      storeFile = keystoreFile
-      storePassword = System.getenv("STORE_PASSWORD") ?: "\$Sam13661366"
-      keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
-      keyPassword = System.getenv("KEY_PASSWORD") ?: "\$Sam13661366"
+    if (keystoreFile != null && !releaseStorePassword.isNullOrBlank() && !releaseKeyPassword.isNullOrBlank()) {
+      create("release") {
+        storeFile = keystoreFile
+        storePassword = releaseStorePassword
+        keyAlias = releaseKeyAlias
+        keyPassword = releaseKeyPassword
+      }
     }
 
     create("debugConfig") {
@@ -90,8 +107,8 @@ android {
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
 
-      // 嚴格強制使用 release 簽署金鑰，絕不允許靜默退回 debug 簽名
-      signingConfig = signingConfigs.getByName("release")
+      // 優先使用正式 release 簽署金鑰；若無設定金鑰環境（如 CI 測試）則備退至 debug 簽署
+      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
     }
     debug {
       val debugSigning = signingConfigs.findByName("debugConfig")

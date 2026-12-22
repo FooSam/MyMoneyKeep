@@ -45,6 +45,7 @@ fun LedgerScreen(viewModel: BookkeepingViewModel) {
 
     var showAddDialog by remember { mutableStateOf(false) }
     var editingTransaction by remember { mutableStateOf<TransactionEntity?>(null) }
+    var deletingTransaction by remember { mutableStateOf<TransactionEntity?>(null) }
 
     LaunchedEffect(prefilledTransaction) {
         prefilledTransaction?.let { prefilled ->
@@ -184,7 +185,7 @@ fun LedgerScreen(viewModel: BookkeepingViewModel) {
                             category = catObj,
                             currency = selectedCurrency,
                             onEdit = { editingTransaction = item },
-                            onDelete = { viewModel.deleteTransaction(item) }
+                            onDelete = { deletingTransaction = item }
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
                     }
@@ -220,6 +221,32 @@ fun LedgerScreen(viewModel: BookkeepingViewModel) {
                     )
                 )
                 editingTransaction = null
+            }
+        )
+    }
+
+    deletingTransaction?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deletingTransaction = null },
+            title = { Text(stringResource(R.string.ledger_delete_confirm_title)) },
+            text = {
+                Text("${stringResource(R.string.ledger_delete_confirm_msg)}\n\n${target.date}  ${target.title}")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteTransaction(target)
+                        deletingTransaction = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text(stringResource(R.string.ledger_btn_delete))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingTransaction = null }) {
+                    Text(stringResource(R.string.ledger_btn_cancel))
+                }
             }
         )
     }

@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import com.example.data.dao.TransactionDao
 import com.example.data.model.TransactionEntity
+import com.example.util.DateUtils
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 
@@ -58,7 +59,13 @@ class TransactionRepository(private val dao: TransactionDao) {
     }
 
     private suspend fun recalculateSubtotals() {
-        val list = dao.getAllTransactions().first()
+        val list = dao.getAllTransactions().first().sortedWith(
+            compareBy(
+                { DateUtils.parseDateToComparable(it.date) },
+                { it.itemNo },
+                { it.id }
+            )
+        )
         var runningSubtotal = 0.0
         val updated = mutableListOf<TransactionEntity>()
         list.forEachIndexed { index, item ->

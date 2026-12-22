@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,8 +20,10 @@ import com.example.R
 import com.example.data.model.CustomCategory
 import com.example.data.model.TransactionEntity
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,6 +50,7 @@ fun AddTransactionDialog(
     }
 
     var categoryDropdownExpanded by remember { mutableStateOf(false) }
+    var showDatePicker by remember { mutableStateOf(false) }
 
     val currentCatObj = customCategories.find { it.code.equals(selectedCategoryCode, ignoreCase = true) }
         ?: CustomCategory.UNKNOWN
@@ -95,6 +100,14 @@ fun AddTransactionDialog(
                     value = date,
                     onValueChange = { date = it },
                     label = { Text(stringResource(R.string.dialog_date_label)) },
+                    trailingIcon = {
+                        IconButton(onClick = { showDatePicker = true }) {
+                            Icon(
+                                imageVector = Icons.Default.DateRange,
+                                contentDescription = "Select Date"
+                            )
+                        }
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -203,4 +216,49 @@ fun AddTransactionDialog(
             }
         }
     )
+
+    if (showDatePicker) {
+        val initialMillis = remember(date) {
+            try {
+                val clean = date.trim().replace("-", "/")
+                val parts = clean.split("/")
+                if (parts.size >= 3) {
+                    val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+                    cal.set(parts[0].toInt(), parts[1].toInt() - 1, parts[2].toInt(), 0, 0, 0)
+                    cal.set(Calendar.MILLISECOND, 0)
+                    cal.timeInMillis
+                } else {
+                    System.currentTimeMillis()
+                }
+            } catch (_: Exception) {
+                System.currentTimeMillis()
+            }
+        }
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { millis ->
+                            val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                                timeInMillis = millis
+                            }
+                            date = "${utcCal.get(Calendar.YEAR)}/${utcCal.get(Calendar.MONTH) + 1}/${utcCal.get(Calendar.DAY_OF_MONTH)}"
+                        }
+                        showDatePicker = false
+                    }
+                ) {
+                    Text(stringResource(R.string.dialog_btn_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text(stringResource(R.string.dialog_btn_cancel))
+                }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
 }

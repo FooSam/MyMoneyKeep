@@ -21,11 +21,22 @@ import java.util.Calendar
 import java.util.Locale
 
 class GeminiChatAgent(
-    private val modelManager: AiModelManager? = null
+    private val modelManager: AiModelManager? = null,
+    var onDeviceNanoChatProvider: (suspend (userQuestion: String, financialContext: String, language: AppLanguage) -> String?)? = null
 ) {
 
     companion object {
         val CANDIDATE_MODELS: List<String> = AiModelManager.DEFAULT_SEED_MODEL_IDS
+
+        fun getResponseLanguageInstruction(language: AppLanguage): String {
+            return when (language) {
+                AppLanguage.TRADITIONAL_CHINESE -> "繁體中文（台灣 zh-TW）"
+                AppLanguage.SIMPLIFIED_CHINESE -> "简体中文（zh-CN）"
+                AppLanguage.ENGLISH -> "English"
+                AppLanguage.JAPANESE -> "日本語"
+                AppLanguage.KOREAN -> "한국어"
+            }
+        }
     }
 
     private val okHttpClient = NetworkClient.withTimeouts(connectSec = 20, readSec = 25)
@@ -42,9 +53,18 @@ class GeminiChatAgent(
     ): String = withContext(Dispatchers.IO) {
         val apiKey = customApiKey?.trim() ?: ""
         var apiErrorMessage: String? = null
+        val financialContext = buildFinancialContext(transactions, currency, customCategories)
 
-        // 純離線模式：完全不發起任何雲端請求，直接走本地意圖查帳引擎
+        // 純離線模式：優先嘗試地端 Nano（若已就緒），絕不發起任何雲端請求
         if (executionMode == AiExecutionMode.OFFLINE_ONLY) {
+            try {
+                val nanoReply = onDeviceNanoChatProvider?.invoke(userQuestion, financialContext, language)
+                if (!nanoReply.isNullOrBlank()) {
+                    modelManager?.recordLastActiveModel("gemini-nano-on-device")
+                    return@withContext if (nanoReply.contains("🧠")) nanoReply else "🧠 [地端 Nano]\n$nanoReply"
+                }
+            } catch (_: Exception) {
+            }
             return@withContext buildLocalOfflineAdvice(
                 question = userQuestion,
                 transactions = transactions,
@@ -55,6 +75,18 @@ class GeminiChatAgent(
             )
         }
 
+        // 優先地端 Nano 模式：先嘗試地端 Nano，失敗或不可用再退回雲端 Gemini
+        if (executionMode == AiExecutionMode.PREFER_NANO) {
+            try {
+                val nanoReply = onDeviceNanoChatProvider?.invoke(userQuestion, financialContext, language)
+                if (!nanoReply.isNullOrBlank()) {
+                    modelManager?.recordLastActiveModel("gemini-nano-on-device")
+                    return@withContext if (nanoReply.contains("🧠")) nanoReply else "🧠 [地端 Nano]\n$nanoReply"
+                }
+            } catch (_: Exception) {
+            }
+        }
+
         // 1. 若有 API Key，依序呼叫動態模型階梯備援
         if (apiKey.isNotBlank()) {
             try {
@@ -62,19 +94,19 @@ class GeminiChatAgent(
             } catch (_: Exception) {
             }
 
-            val financialContext = buildFinancialContext(transactions, currency, customCategories)
+            val langInstruction = getResponseLanguageInstruction(language)
             val systemPrompt = """
                 你是一位專業、親切且具備敏銳財務洞察力的《MyMoneyKeep 雲端記帳》AI 財務顧問。
                 你的任務是根據使用者的真實記帳數據，回答其財務收支問題、統計特定品項金額（如早餐、午餐、晚餐、飲食外食、交通購物等）、診斷消費習慣，並提供具體可執行的理財與省錢建議。
                 
                 【核心回答原則】：
-                1. 必須一律使用繁體中文（台灣 zh-TW）親切回答。
+                1. 必須一律使用 $langInstruction 親切回答。
                 2. 若使用者詢問特定品項、日期或月份之花費（例如「8月的午餐總共多少」、「早午晚餐總共花了多少」）：
                    - 必須仔細比對下方真實記帳明細中所有相關項目，精準計算總金額。
                    - 清楚列出計算出的加總金額。
                    - ⚠️ 若列出詳細消費明細紀錄，【必須嚴格依據時間日期由舊到新（時間順向/由早至晚，例如 8/1 -> 8/2 -> 8/3...）依序排列】。
                 3. 排版保持簡潔清晰，善用 Emoji、條列式與加粗重點（例如 **NT${'$'}1,234**）。
-                4. 嚴禁輸出任何英文思考過程、草稿或中斷不完整的語句，請直接輸出完整的繁體中文回覆。
+                4. 嚴禁輸出任何思考過程、草稿或中斷不完整的語句，請直接輸出完整的 $langInstruction 回覆。
                 5. 若使用者詢問省錢或理財建議，請給予 3 點具體、可行且具建設性的步驟。
                 
                 【使用者真實記帳數據 Context】：
@@ -186,7 +218,19 @@ class GeminiChatAgent(
             }
         }
 
-        // 2. 離線或無 Key 模式：升級版「本地意圖查帳引擎」
+        // 2. AUTO 模式下雲端失敗或無 Key 時，先嘗試地端 Nano
+        if (executionMode == AiExecutionMode.AUTO) {
+            try {
+                val nanoReply = onDeviceNanoChatProvider?.invoke(userQuestion, financialContext, language)
+                if (!nanoReply.isNullOrBlank()) {
+                    modelManager?.recordLastActiveModel("gemini-nano-on-device")
+                    return@withContext if (nanoReply.contains("🧠")) nanoReply else "🧠 [地端 Nano]\n$nanoReply"
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        // 3. 離線或無 Key 模式：升級版「本地意圖查帳引擎」
         buildLocalOfflineAdvice(
             question = userQuestion,
             transactions = transactions,

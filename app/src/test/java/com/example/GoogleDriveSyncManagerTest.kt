@@ -245,4 +245,31 @@ class GoogleDriveSyncManagerTest {
         assertEquals(4, finalRestored[3].itemNo)
         assertEquals(87750.0, finalRestored[3].subtotal, 0.001)
     }
+
+    @Test
+    fun testCsvEscapingWithCommasAndQuotes() {
+        val app = ApplicationProvider.getApplicationContext<MyApplication>()
+        val syncManager = GoogleDriveSyncManager(app)
+
+        val transactions = listOf(
+            TransactionEntity(
+                itemNo = 1,
+                date = "2026/12/22",
+                title = "東京購物 (JPY 10,000, \"免稅\")",
+                category = "D",
+                income = null,
+                expense = 2150.0,
+                subtotal = -2150.0,
+                isSynced = false
+            )
+        )
+
+        val csv = syncManager.generateCsvContent(transactions)
+        val parsed = syncManager.parseCsvContent(csv)
+
+        assertEquals(1, parsed.size)
+        assertEquals("東京購物 (JPY 10,000, \"免稅\")", parsed[0].title)
+        assertEquals("D", parsed[0].category)
+        assertEquals(2150.0, parsed[0].expense ?: 0.0, 0.001)
+    }
 }

@@ -6,6 +6,7 @@ import android.util.Log
 import com.example.data.model.CustomCategory
 import com.example.data.model.TransactionEntity
 import com.example.util.DateUtils
+import com.example.util.SecureKeyStoreHelper
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInAccount
 import com.google.android.gms.auth.api.signin.GoogleSignInClient
@@ -121,10 +122,21 @@ class GoogleDriveSyncManager(private val context: Context) {
             sheetTitle = (prefs.getString("sheet_title", getDefaultSheetTitle()) ?: getDefaultSheetTitle()).removeSuffix(".csv").removeSuffix(".xlsx"),
             sheetId = prefs.getString("sheet_id", "") ?: "",
             lastSyncTime = prefs.getString("last_sync_time", "尚未同步") ?: "尚未同步",
-            geminiApiKey = prefs.getString("gemini_api_key", "") ?: ""
+            geminiApiKey = loadAndMigrateApiKey()
         )
     )
     val accountState: StateFlow<GoogleAccountState> = _accountState
+
+    private fun loadAndMigrateApiKey(): String {
+        val stored = prefs.getString("gemini_api_key", "") ?: ""
+        if (stored.isBlank()) return ""
+        val decrypted = SecureKeyStoreHelper.decrypt(stored)
+        // 若偵測為舊版明文，自動無縫遷移為加密儲存
+        if (!SecureKeyStoreHelper.isEncrypted(stored) && decrypted.isNotBlank()) {
+            prefs.edit().putString("gemini_api_key", SecureKeyStoreHelper.encrypt(decrypted)).apply()
+        }
+        return decrypted
+    }
 
     // 建立 Google Sign-In 用戶端，要求完整 Drive 與 Sheets 權限
     val signInClient: GoogleSignInClient by lazy {
@@ -189,12 +201,14 @@ class GoogleDriveSyncManager(private val context: Context) {
     }
 
     fun updateGeminiApiKey(apiKey: String) {
+        val clean = apiKey.trim()
+        val stored = if (clean.isEmpty()) "" else SecureKeyStoreHelper.encrypt(clean)
         prefs.edit()
-            .putString("gemini_api_key", apiKey.trim())
+            .putString("gemini_api_key", stored)
             .apply()
 
         _accountState.value = _accountState.value.copy(
-            geminiApiKey = apiKey.trim()
+            geminiApiKey = clean
         )
     }
 
@@ -816,8 +830,51 @@ class GoogleDriveSyncManager(private val context: Context) {
     }
 
     // ---------------------------------------------------------
-    // CSV 本機備份生成與解析邏輯 (相容 Google 試算表格式)
+    // CSV 本機備份生成與解析邏輯 (相容 Google 試算表與 RFC 4180 標準轉義)
     // ---------------------------------------------------------
+
+    private fun escapeCsvField(raw: String): String {
+        val needsQuotes = raw.contains(',') || raw.contains('"') || raw.contains('\n') || raw.contains('\r')
+        return if (needsQuotes) {
+            "\"${raw.replace("\"", "\"\"")}\""
+        } else {
+            raw
+        }
+    }
+
+    private fun splitCsvLine(line: String): List<String> {
+        val result = mutableListOf<String>()
+        val current = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        while (i < line.length) {
+            val ch = line[i]
+            if (inQuotes) {
+                if (ch == '"') {
+                    if (i + 1 < line.length && line[i + 1] == '"') {
+                        current.append('"')
+                        i++
+                    } else {
+                        inQuotes = false
+                    }
+                } else {
+                    current.append(ch)
+                }
+            } else {
+                when (ch) {
+                    '"' -> inQuotes = true
+                    ',' -> {
+                        result.add(current.toString().trim())
+                        current.clear()
+                    }
+                    else -> current.append(ch)
+                }
+            }
+            i++
+        }
+        result.add(current.toString().trim())
+        return result
+    }
 
     fun generateCsvContent(transactions: List<TransactionEntity>): String {
         val currentYear = SimpleDateFormat("yyyy", Locale.getDefault()).format(Date())
@@ -840,7 +897,9 @@ class GoogleDriveSyncManager(private val context: Context) {
             val incomeStr = t.income?.takeIf { it > 0 }?.run { if (this % 1.0 == 0.0) this.toLong().toString() else this.toString() } ?: ""
             val expenseStr = t.expense?.takeIf { it > 0 }?.run { if (this % 1.0 == 0.0) this.toLong().toString() else this.toString() } ?: ""
             val subtotalStr = if (runningSubtotal % 1.0 == 0.0) runningSubtotal.toLong().toString() else runningSubtotal.toString()
-            sb.append("$itemNum,${t.date},${t.title},${t.category},$incomeStr,$expenseStr,$subtotalStr\n")
+            sb.append(
+                "$itemNum,${escapeCsvField(t.date)},${escapeCsvField(t.title)},${escapeCsvField(t.category)},$incomeStr,$expenseStr,$subtotalStr\n"
+            )
         }
         return sb.toString()
     }
@@ -854,7 +913,7 @@ class GoogleDriveSyncManager(private val context: Context) {
             if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("項目") || trimmed.startsWith("Item") || trimmed.contains("MyMoneyKeep")) {
                 continue
             }
-            val parts = trimmed.split(",").map { it.trim().removeSurrounding("\"").removeSurrounding("'") }
+            val parts = splitCsvLine(trimmed).map { it.trim().removeSurrounding("'") }
             if (parts.size >= 3) {
                 val date = parts.getOrNull(1)?.trim() ?: ""
                 val title = parts.getOrNull(2)?.trim() ?: ""

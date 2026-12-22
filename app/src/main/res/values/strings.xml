@@ -202,4 +202,12 @@
     <string name="widget_btn_calc_label">🧮 Calc</string>
     <string name="widget_btn_calc_action">🧮 Exchange</string>
     <string name="widget_btn_record_action">🎙️ Voice Record</string>
+    <!-- Theme Names -->
+    <string name="sync_theme_light">Light (Default)</string>
+    <string name="sync_theme_dark">Dark Mode</string>
+    <string name="sync_theme_mechanical">Mechanical</string>
+    <string name="sync_theme_cute">Cute</string>
+    <string name="sync_theme_sunny">Sunny</string>
+    <string name="sync_theme_student">Student</string>
+    <string name="sync_theme_official">Official</string>
 </resources>

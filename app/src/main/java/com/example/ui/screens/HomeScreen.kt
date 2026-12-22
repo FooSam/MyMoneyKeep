@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.theme.ColorExpense
 import com.example.ui.theme.ColorIncome
+import com.example.ui.viewmodel.AppCurrency
 import com.example.ui.viewmodel.BookkeepingViewModel
 import com.example.ui.viewmodel.ChatMessage
 
@@ -203,7 +204,10 @@ fun HomeScreen(viewModel: BookkeepingViewModel) {
                 contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp)
             ) {
                 items(chatMessages) { message ->
-                    ChatMessageBubble(message = message)
+                    ChatMessageBubble(
+                        message = message,
+                        currency = selectedCurrency
+                    )
                 }
                 if (isProcessingAi) {
                     item {
@@ -437,7 +441,10 @@ private fun stopListening(
 }
 
 @Composable
-fun ChatMessageBubble(message: ChatMessage) {
+fun ChatMessageBubble(
+    message: ChatMessage,
+    currency: AppCurrency = AppCurrency.TWD
+) {
     val isUser = message.sender == "USER"
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -478,8 +485,13 @@ fun ChatMessageBubble(message: ChatMessage) {
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
                         modifier = Modifier.padding(bottom = 6.dp)
                     ) {
+                        val isNano = message.text.contains("🧠")
                         val isLocal = message.text.contains("💡") || message.text.contains("離線") || message.text.contains("Offline")
-                        val badgeText = if (isLocal) stringResource(R.string.home_engine_local_nlp) else stringResource(R.string.home_engine_cloud_ai)
+                        val badgeText = when {
+                            isNano -> stringResource(R.string.home_engine_edge_nano)
+                            isLocal -> stringResource(R.string.home_engine_local_nlp)
+                            else -> stringResource(R.string.home_engine_cloud_ai)
+                        }
                         Text(
                             text = badgeText,
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
@@ -545,9 +557,9 @@ fun ChatMessageBubble(message: ChatMessage) {
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 val amountStr = if (parsed.income != null && parsed.income > 0) {
-                                    "+$${parsed.income.toInt()}"
+                                    "+${currency.format(parsed.income)}"
                                 } else {
-                                    "-$${(parsed.expense ?: 0.0).toInt()}"
+                                    "-${currency.format(parsed.expense ?: 0.0)}"
                                 }
                                 Text(
                                     text = amountStr,

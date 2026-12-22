@@ -150,4 +150,36 @@ class GeminiNanoProvider {
                 null
             }
         }
+
+    suspend fun askFinancialAdvisor(
+        userQuestion: String,
+        financialContext: String,
+        language: AppLanguage
+    ): String? = withContext(Dispatchers.IO) {
+        if (!isSupportedRuntime()) return@withContext null
+        try {
+            val client = Generation.getClient()
+            if (client.checkStatus() != FeatureStatus.AVAILABLE) return@withContext null
+
+            val langInstruction = GeminiChatAgent.getResponseLanguageInstruction(language)
+            val compactContext = financialContext.take(2800)
+            val prompt = """
+                你是 MyMoneyKeep 地端 AI 財務顧問，請一律使用 $langInstruction 簡潔回答使用者問題。
+                請根據以下記帳摘要精準計算並回覆：
+                $compactContext
+
+                使用者問題：$userQuestion
+            """.trimIndent()
+
+            val request = generateContentRequest(TextPart(prompt)) {
+                temperature = 0.2f
+                maxOutputTokens = 512
+            }
+            val response = client.generateContent(request)
+            response.candidates.firstOrNull()?.text?.trim()?.takeIf { it.isNotBlank() }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Gemini Nano chat fallback: ${t.message}")
+            null
+        }
+    }
 }

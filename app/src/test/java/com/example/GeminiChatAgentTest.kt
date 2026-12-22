@@ -64,8 +64,8 @@ class GeminiChatAgentTest {
         val contextStr = chatAgent.buildFinancialContext(txList, AppCurrency.TWD)
 
         assertTrue(contextStr.contains("3 筆"))
-        assertTrue(contextStr.contains("NT$50000"))
-        assertTrue(contextStr.contains("NT$15180"))
+        assertTrue(contextStr.contains("NT$50,000"))
+        assertTrue(contextStr.contains("NT$15,180"))
         assertTrue(contextStr.contains("午餐牛肉麵"))
         assertTrue(contextStr.contains("房租"))
         assertTrue(contextStr.contains("本月午餐/便當相關加總：NT$180"))
@@ -153,13 +153,13 @@ class GeminiChatAgentTest {
         val topAns = chatAgent.buildLocalOfflineAdvice("本月最大筆支出排行", txs, AppCurrency.TWD, hasApiKey = false)
         assertTrue(topAns.contains("Top"))
         assertTrue(topAns.contains("房租"))
-        assertTrue(topAns.contains("NT$15000"))
+        assertTrue(topAns.contains("NT$15,000"))
 
         // 3. 與上個月比較
         val compareAns = chatAgent.buildLocalOfflineAdvice("比較上個月支出", txs, AppCurrency.TWD, hasApiKey = false)
         assertTrue(compareAns.contains("本月 vs 上個月"))
-        assertTrue(compareAns.contains("NT$15150"))
-        assertTrue(compareAns.contains("NT$14000"))
+        assertTrue(compareAns.contains("NT$15,150"))
+        assertTrue(compareAns.contains("NT$14,000"))
     }
 
     @Test
@@ -175,5 +175,32 @@ class GeminiChatAgentTest {
         )
         assertTrue(ans.contains("財務速覽"))
         assertTrue(ans.contains("離線規則模式"))
+    }
+
+    @Test
+    fun testPreferNanoChatProviderAndLanguageInstruction(): Unit = kotlinx.coroutines.runBlocking {
+        var nanoInvoked = false
+        val nanoAgent = GeminiChatAgent(
+            onDeviceNanoChatProvider = { _, _, lang ->
+                nanoInvoked = true
+                "Nano reply in ${lang.code}"
+            }
+        )
+
+        val ans = nanoAgent.askFinancialAdvisor(
+            userQuestion = "How much did I spend?",
+            customApiKey = "fake-key",
+            transactions = emptyList(),
+            currency = AppCurrency.USD,
+            language = com.example.ui.viewmodel.AppLanguage.ENGLISH,
+            chatHistory = emptyList(),
+            executionMode = AiExecutionMode.PREFER_NANO
+        )
+
+        assertTrue(nanoInvoked)
+        assertTrue(ans.contains("🧠"))
+        assertTrue(ans.contains("Nano reply in en"))
+        assertEquals("English", GeminiChatAgent.getResponseLanguageInstruction(com.example.ui.viewmodel.AppLanguage.ENGLISH))
+        assertEquals("日本語", GeminiChatAgent.getResponseLanguageInstruction(com.example.ui.viewmodel.AppLanguage.JAPANESE))
     }
 }

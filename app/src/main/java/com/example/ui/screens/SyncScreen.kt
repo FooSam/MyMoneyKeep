@@ -33,6 +33,12 @@ import com.example.data.model.CustomCategory
 import com.example.data.network.AiExecutionMode
 import com.example.data.network.AiModelManager
 import com.example.data.network.NanoFeatureStatus
+import com.example.ui.components.AboutAppDialog
+import com.example.ui.components.ArchitectureGuideDialog
+import com.example.ui.components.CsvImportDialog
+import com.example.ui.components.EditCategoryDialog
+import com.example.ui.components.RestoreCloudConfirmDialog
+import com.example.ui.components.SyncDiagnosticDialog
 import com.example.ui.viewmodel.AppCurrency
 import com.example.ui.viewmodel.AppLanguage
 import com.example.ui.viewmodel.AppStyleTheme
@@ -216,12 +222,23 @@ fun SyncScreen(viewModel: BookkeepingViewModel) {
                                 )
 
                                 // Theme Style Selection
+                                val themeNameRes: (AppStyleTheme) -> Int = { style ->
+                                    when (style) {
+                                        AppStyleTheme.LIGHT -> R.string.sync_theme_light
+                                        AppStyleTheme.DARK -> R.string.sync_theme_dark
+                                        AppStyleTheme.MECHANICAL -> R.string.sync_theme_mechanical
+                                        AppStyleTheme.CUTE -> R.string.sync_theme_cute
+                                        AppStyleTheme.SUNNY -> R.string.sync_theme_sunny
+                                        AppStyleTheme.STUDENT -> R.string.sync_theme_student
+                                        AppStyleTheme.OFFICIAL -> R.string.sync_theme_official
+                                    }
+                                }
                                 ExposedDropdownMenuBox(
                                     expanded = styleDropdownExpanded,
                                     onExpandedChange = { styleDropdownExpanded = !styleDropdownExpanded }
                                 ) {
                                     OutlinedTextField(
-                                        value = selectedStyleTheme.displayName,
+                                        value = stringResource(themeNameRes(selectedStyleTheme)),
                                         onValueChange = {},
                                         readOnly = true,
                                         label = { Text(stringResource(R.string.sync_pref_theme)) },
@@ -237,7 +254,7 @@ fun SyncScreen(viewModel: BookkeepingViewModel) {
                                     ) {
                                         AppStyleTheme.entries.forEach { style ->
                                             DropdownMenuItem(
-                                                text = { Text(style.displayName) },
+                                                text = { Text(stringResource(themeNameRes(style))) },
                                                 onClick = {
                                                     viewModel.setStyleTheme(style)
                                                     styleDropdownExpanded = false
@@ -974,169 +991,50 @@ fun SyncScreen(viewModel: BookkeepingViewModel) {
     }
 
     if (showImportDialog) {
-        AlertDialog(
-            onDismissRequest = { showImportDialog = false },
-            title = { Text(stringResource(R.string.sync_paste_csv_title)) },
-            text = {
-                OutlinedTextField(
-                    value = csvImportText,
-                    onValueChange = { csvImportText = it },
-                    placeholder = { Text(stringResource(R.string.sync_paste_csv_placeholder)) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(200.dp)
-                )
+        CsvImportDialog(
+            csvImportText = csvImportText,
+            onTextChange = { csvImportText = it },
+            onConfirm = {
+                viewModel.importCsv(csvImportText)
+                showImportDialog = false
+                Toast.makeText(context, context.getString(R.string.sync_toast_csv_imported), Toast.LENGTH_LONG).show()
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.importCsv(csvImportText)
-                        showImportDialog = false
-                        Toast.makeText(context, context.getString(R.string.sync_toast_csv_imported), Toast.LENGTH_LONG).show()
-                    },
-                    enabled = csvImportText.isNotBlank()
-                ) {
-                    Text(stringResource(R.string.sync_paste_csv_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showImportDialog = false }) {
-                    Text(stringResource(R.string.ledger_btn_cancel))
-                }
-            }
+            onDismiss = { showImportDialog = false }
         )
     }
 
-    // About Dialog
     if (showAboutDialog) {
-        AlertDialog(
-            onDismissRequest = { showAboutDialog = false },
-            title = { Text(stringResource(R.string.sync_version_info_title)) },
-            text = {
-                Column {
-                    Text(stringResource(R.string.welcome_title), fontWeight = FontWeight.Bold)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(stringResource(R.string.sync_about_version, com.example.BuildConfig.VERSION_NAME))
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(stringResource(R.string.sync_about_copyright))
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showAboutDialog = false }) {
-                    Text(stringResource(R.string.diag_btn_close))
-                }
-            }
+        AboutAppDialog(
+            versionName = com.example.BuildConfig.VERSION_NAME,
+            onDismiss = { showAboutDialog = false }
         )
     }
 
-    // Detailed Sync Error / Diagnostic Report Dialog
     if (showSyncErrorDialog) {
-        AlertDialog(
-            onDismissRequest = { showSyncErrorDialog = false },
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Info,
-                        contentDescription = "Sync Report",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.sync_diag_report_title), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                }
+        SyncDiagnosticDialog(
+            title = stringResource(R.string.sync_diag_report_title),
+            content = syncErrorDetail,
+            isErrorStyle = false,
+            onCopy = {
+                clipboardManager.setText(AnnotatedString(syncErrorDetail))
+                Toast.makeText(context, context.getString(R.string.sync_toast_copied), Toast.LENGTH_SHORT).show()
+                showSyncErrorDialog = false
             },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 350.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SelectionContainer {
-                        Text(
-                            text = syncErrorDetail,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        clipboardManager.setText(AnnotatedString(syncErrorDetail))
-                        Toast.makeText(context, context.getString(R.string.sync_toast_copied), Toast.LENGTH_SHORT).show()
-                        showSyncErrorDialog = false
-                    },
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Icon(imageVector = Icons.Default.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(stringResource(R.string.diag_btn_copy))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSyncErrorDialog = false }) {
-                    Text(stringResource(R.string.diag_btn_close))
-                }
-            }
+            onDismiss = { showSyncErrorDialog = false }
         )
     }
 
-    // === 登入診斷 Dialog ===
     if (showDiagDialog) {
-        AlertDialog(
-            onDismissRequest = { showDiagDialog = false },
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Info,
-                        contentDescription = "Diag",
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.sync_diag_title), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                }
+        SyncDiagnosticDialog(
+            title = stringResource(R.string.sync_diag_title),
+            content = diagLogContent,
+            isErrorStyle = true,
+            onCopy = {
+                clipboardManager.setText(AnnotatedString(diagLogContent))
+                Toast.makeText(context, context.getString(R.string.sync_toast_copied), Toast.LENGTH_SHORT).show()
+                showDiagDialog = false
             },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 400.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SelectionContainer {
-                        Text(
-                            text = diagLogContent,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        clipboardManager.setText(AnnotatedString(diagLogContent))
-                        Toast.makeText(context, context.getString(R.string.sync_toast_copied), Toast.LENGTH_SHORT).show()
-                        showDiagDialog = false
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Icon(imageVector = Icons.Default.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(stringResource(R.string.diag_btn_copy))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDiagDialog = false }) {
-                    Text(stringResource(R.string.diag_btn_close))
-                }
-            }
+            onDismiss = { showDiagDialog = false }
         )
     }
 
@@ -1159,9 +1057,7 @@ fun SyncScreen(viewModel: BookkeepingViewModel) {
         AlertDialog(
             onDismissRequest = { categoryToDelete = null },
             title = { Text(stringResource(R.string.ledger_delete_confirm_title)) },
-            text = {
-                Text(stringResource(R.string.ledger_delete_confirm_msg))
-            },
+            text = { Text(stringResource(R.string.ledger_delete_confirm_msg)) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -1185,9 +1081,7 @@ fun SyncScreen(viewModel: BookkeepingViewModel) {
         AlertDialog(
             onDismissRequest = { showRetainDataDialog = false },
             title = { Text(stringResource(R.string.sync_retain_data_title)) },
-            text = {
-                Text(stringResource(R.string.sync_retain_data_msg, allTransactions.size))
-            },
+            text = { Text(stringResource(R.string.sync_retain_data_msg, allTransactions.size)) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -1212,224 +1106,33 @@ fun SyncScreen(viewModel: BookkeepingViewModel) {
     }
 
     if (showArchitectureSolutionDialog) {
-        AlertDialog(
-            onDismissRequest = { showArchitectureSolutionDialog = false },
-            title = { Text(stringResource(R.string.sync_architecture_title)) },
-            text = {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.verticalScroll(rememberScrollState())
-                ) {
-                    Text(
-                        text = stringResource(R.string.sync_architecture_folder_title),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = stringResource(R.string.sync_architecture_folder_desc),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-
-                    Text(
-                        text = stringResource(R.string.sync_architecture_yearly_title),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = stringResource(R.string.sync_architecture_yearly_desc),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-
-                    Text(
-                        text = stringResource(R.string.sync_architecture_style_title),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = stringResource(R.string.sync_architecture_style_desc),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-
-                    Text(
-                        text = stringResource(R.string.sync_architecture_restore_title),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = stringResource(R.string.sync_architecture_restore_desc),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = { showArchitectureSolutionDialog = false }) {
-                    Text(stringResource(R.string.sync_architecture_btn_close))
-                }
-            }
-        )
+        ArchitectureGuideDialog(onDismiss = { showArchitectureSolutionDialog = false })
     }
 
     if (showRestoreConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showRestoreConfirmDialog = false },
-            icon = { Icon(Icons.Default.CloudDownload, contentDescription = "Restore", tint = MaterialTheme.colorScheme.primary) },
-            title = { Text(stringResource(R.string.sync_confirm_restore_title)) },
-            text = {
-                Text(stringResource(R.string.sync_confirm_restore_msg))
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showRestoreConfirmDialog = false
-                        val restoreTask = coroutineScope.async {
-                            viewModel.restoreFromGoogleDrive()
-                        }
-                        val onAdClosed: () -> Unit = {
-                            coroutineScope.launch {
-                                val success = restoreTask.await()
-                                if (success) {
-                                    Toast.makeText(context, context.getString(R.string.sync_toast_restore_success), Toast.LENGTH_LONG).show()
-                                } else {
-                                    Toast.makeText(context, context.getString(R.string.sync_toast_restore_failed), Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        }
-                        if (activity != null) {
-                            AdManager.showInterstitialAd(activity, onAdClosed)
+        RestoreCloudConfirmDialog(
+            onConfirm = {
+                showRestoreConfirmDialog = false
+                val restoreTask = coroutineScope.async {
+                    viewModel.restoreFromGoogleDrive()
+                }
+                val onAdClosed: () -> Unit = {
+                    coroutineScope.launch {
+                        val success = restoreTask.await()
+                        if (success) {
+                            Toast.makeText(context, context.getString(R.string.sync_toast_restore_success), Toast.LENGTH_LONG).show()
                         } else {
-                            onAdClosed()
+                            Toast.makeText(context, context.getString(R.string.sync_toast_restore_failed), Toast.LENGTH_LONG).show()
                         }
                     }
-                ) {
-                    Text(stringResource(R.string.sync_btn_restore_from_cloud))
+                }
+                if (activity != null) {
+                    AdManager.showInterstitialAd(activity, onAdClosed)
+                } else {
+                    onAdClosed()
                 }
             },
-            dismissButton = {
-                OutlinedButton(onClick = { showRestoreConfirmDialog = false }) {
-                    Text(stringResource(R.string.ledger_btn_cancel))
-                }
-            }
+            onDismiss = { showRestoreConfirmDialog = false }
         )
     }
-}
-
-@Composable
-fun EditCategoryDialog(
-    category: CustomCategory? = null,
-    onDismiss: () -> Unit,
-    onSave: (name: String, isIncome: Boolean, colorHex: String) -> Unit
-) {
-    var name by remember { mutableStateOf(category?.name ?: "") }
-    var isIncome by remember { mutableStateOf(category?.isIncome ?: false) }
-    var selectedColorHex by remember { mutableStateOf(category?.colorHex ?: CustomCategory.PRESET_COLORS.first()) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(text = stringResource(if (category == null) R.string.sync_dialog_add_cat_title else R.string.home_edit_dialog_title)) },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text(stringResource(R.string.sync_dialog_cat_name)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Text(
-                    text = stringResource(R.string.sync_dialog_cat_type),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = !isIncome,
-                        onClick = { isIncome = false },
-                        label = { Text(stringResource(R.string.dialog_type_expense)) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ColorExpense.copy(alpha = 0.2f),
-                            selectedLabelColor = ColorExpense
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilterChip(
-                        selected = isIncome,
-                        onClick = { isIncome = true },
-                        label = { Text(stringResource(R.string.dialog_type_income)) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ColorIncome.copy(alpha = 0.2f),
-                            selectedLabelColor = ColorIncome
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Text(
-                    text = stringResource(R.string.sync_dialog_cat_color),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CustomCategory.PRESET_COLORS.chunked(8).forEach { colorRow ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            colorRow.forEach { hex ->
-                                val color = try {
-                                    Color(android.graphics.Color.parseColor(hex))
-                                } catch (_: Exception) {
-                                    Color.Gray
-                                }
-                                val isSelected = hex.equals(selectedColorHex, ignoreCase = true)
-
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(color)
-                                        .clickable { selectedColorHex = hex }
-                                ) {
-                                    if (isSelected) {
-                                        Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = "Selected",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (name.isNotBlank()) {
-                        onSave(name.trim(), isIncome, selectedColorHex)
-                    }
-                },
-                enabled = name.isNotBlank()
-            ) {
-                Text(stringResource(R.string.dialog_btn_confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.dialog_btn_cancel))
-            }
-        }
-    )
 }

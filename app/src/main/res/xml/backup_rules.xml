@@ -1,13 +1,7 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
--->
+<?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <!-- 排除敏感憑證、API Key 與診斷記錄檔，避免上傳至未加密雲端備份 -->
+    <exclude domain="sharedpref" path="mymoneykeep_sync_prefs.xml" />
+    <exclude domain="file" path="sign_in_error.txt" />
+    <exclude domain="file" path="crash_log.txt" />
 </full-backup-content>

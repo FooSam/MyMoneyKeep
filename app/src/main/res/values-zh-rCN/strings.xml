@@ -202,4 +202,12 @@
     <string name="widget_btn_calc_label">🧮 汇率</string>
     <string name="widget_btn_calc_action">🧮 汇率换算</string>
     <string name="widget_btn_record_action">🎙️ 语音记账</string>
+    <!-- Theme Names -->
+    <string name="sync_theme_light">浅色风格 (默认)</string>
+    <string name="sync_theme_dark">深色风格</string>
+    <string name="sync_theme_mechanical">机械风格</string>
+    <string name="sync_theme_cute">可爱风格</string>
+    <string name="sync_theme_sunny">阳光风格</string>
+    <string name="sync_theme_student">学生风格</string>
+    <string name="sync_theme_official">公文风格</string>
 </resources>

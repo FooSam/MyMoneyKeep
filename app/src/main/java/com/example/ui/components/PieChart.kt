@@ -15,9 +15,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.ui.theme.ColorCategoryA
 import com.example.ui.theme.ColorCategoryB
 import com.example.ui.theme.ColorCategoryC
@@ -51,7 +53,7 @@ fun PieChart(
     ) {
         if (expenseCategories.isEmpty() || total <= 0) {
             Text(
-                text = "此區間無支出記錄",
+                text = stringResource(R.string.reports_no_data),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -141,7 +143,7 @@ fun PieChart(
                     )
                 } else {
                     Text(
-                        text = "總支出",
+                        text = stringResource(R.string.reports_total_expense),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
