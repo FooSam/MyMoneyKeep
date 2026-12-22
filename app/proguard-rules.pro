@@ -106,3 +106,8 @@
 -keep class com.google.android.gms.ads.** { *; }
 -dontwarn com.google.android.gms.ads.**
 
+# ── ML Kit GenAI Prompt API (Gemini Nano / AICore) ──────────────────────────
+-keep class com.google.mlkit.genai.** { *; }
+-dontwarn com.google.mlkit.genai.**
+-dontwarn com.google.android.aicore.**
+

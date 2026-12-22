@@ -1,7 +1,12 @@
 package com.example
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.example.data.model.CustomCategory
+import com.example.data.model.TransactionEntity
+import com.example.data.network.AiExecutionMode
+import com.example.data.network.AiModelManager
 import com.example.data.network.GeminiBookkeepingParser
+import com.example.data.network.ParsedTransaction
 import com.example.data.network.ParserEngineType
 import com.example.ui.viewmodel.AppCurrency
 import com.example.ui.viewmodel.AppLanguage
@@ -121,16 +126,13 @@ class GeminiBookkeepingParserTest {
 
     @Test
     fun testCandidateModelsAndEngineType() {
-        assertEquals("雲端 Gemini 智能引擎 (3.8+ 階梯備援)", ParserEngineType.CLOUD_GEMINI.displayName)
+        assertTrue(ParserEngineType.CLOUD_GEMINI.displayName.contains("雲端 Gemini"))
         val models = GeminiBookkeepingParser.CANDIDATE_MODELS
+        assertEquals(AiModelManager.DEFAULT_SEED_MODEL_IDS, models)
         assertEquals("gemini-3.8-flash", models.first())
-        assertEquals("gemini-3.0-flash", models.last())
-        assertTrue(models.contains("gemini-3.7-flash"))
-        assertTrue(models.contains("gemini-3.6-flash"))
-        assertTrue(models.contains("gemini-3.5-flash"))
-        assertTrue(models.contains("gemini-3.1-flash"))
+        assertTrue(models.contains("gemini-4-neon"))
+        assertTrue(models.contains("gemini-3.5-flash-lite"))
         assertFalse(models.contains("gemini-2.5-flash"))
-        assertEquals(6, models.size)
     }
 
     @Test
@@ -201,5 +203,151 @@ class GeminiBookkeepingParserTest {
         assertTrue(res3.isUpdate)
         assertEquals("", res3.title)
         assertEquals(100.0, res3.expense ?: 0.0, 0.001)
+    }
+
+    @Test
+    fun testCloudJsonParsingIsUpdateAndCodeFence() {
+        val rawResponse = """
+            {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      { "thought": true, "text": "internal reasoning" },
+                      { "text": "```json\n{\"date\":\"2026/12/22\",\"title\":\"\",\"category\":\"C\",\"income\":null,\"expense\":100,\"isUpdate\":true,\"summary\":\"已將上一筆金額修改為 100 元\"}\n```" }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = parser.parseCloudResponseJson(
+            responseStr = rawResponse,
+            todayStr = "2026/12/22",
+            originalInput = "改100",
+            language = AppLanguage.TRADITIONAL_CHINESE
+        )
+        assertTrue(parsed != null && parsed.isValid)
+        assertTrue(parsed!!.isUpdate)
+        assertEquals("", parsed.title)
+        assertEquals(100.0, parsed.expense ?: 0.0, 0.001)
+        assertEquals(ParserEngineType.CLOUD_GEMINI, parsed.engineType)
+    }
+
+    @Test
+    fun testApiKeyAuthErrorDetection() {
+        assertTrue(GeminiBookkeepingParser.isApiKeyAuthError(401, ""))
+        assertTrue(GeminiBookkeepingParser.isApiKeyAuthError(403, ""))
+        assertTrue(GeminiBookkeepingParser.isApiKeyAuthError(400, """{"error":{"reason":"API_KEY_INVALID"}}"""))
+        assertFalse(GeminiBookkeepingParser.isApiKeyAuthError(404, "model not found"))
+        assertFalse(GeminiBookkeepingParser.isApiKeyAuthError(400, "thinkingLevel not supported"))
+    }
+
+    @Test
+    fun testUniversalChineseNumeralsAndNoiseExclusion() {
+        // 任意中文數字組合
+        val r1 = parser.parseLocalNlp("聚餐八百五十元", hasApiKey = false, language = AppLanguage.TRADITIONAL_CHINESE)
+        assertTrue(r1.isValid)
+        assertEquals(850.0, r1.expense ?: 0.0, 0.001)
+
+        val r2 = parser.parseLocalNlp("買外套兩千三百五", hasApiKey = false, language = AppLanguage.TRADITIONAL_CHINESE)
+        assertTrue(r2.isValid)
+        assertEquals(2350.0, r2.expense ?: 0.0, 0.001)
+
+        val r3 = parser.parseLocalNlp("買零食四十五塊", hasApiKey = false, language = AppLanguage.TRADITIONAL_CHINESE)
+        assertTrue(r3.isValid)
+        assertEquals(45.0, r3.expense ?: 0.0, 0.001)
+
+        // 排除 7-11、95無鉛、85度C 干擾數字
+        val r4 = parser.parseLocalNlp("7-11買咖啡55元", hasApiKey = false, language = AppLanguage.TRADITIONAL_CHINESE)
+        assertTrue(r4.isValid)
+        assertEquals(55.0, r4.expense ?: 0.0, 0.001)
+        assertTrue(r4.title.contains("7-11"))
+
+        val r5 = parser.parseLocalNlp("95無鉛加滿150元", hasApiKey = false, language = AppLanguage.TRADITIONAL_CHINESE)
+        assertTrue(r5.isValid)
+        assertEquals(150.0, r5.expense ?: 0.0, 0.001)
+        assertTrue(r5.title.contains("95無鉛"))
+    }
+
+    @Test
+    fun testMultiTransactionSplitting() {
+        val segs1 = parser.splitMultiTransactionSegments("早餐60 午餐120 咖啡55")
+        assertEquals(listOf("早餐60", "午餐120", "咖啡55"), segs1)
+
+        val segs2 = parser.splitMultiTransactionSegments("早餐60、晚餐150")
+        assertEquals(listOf("早餐60", "晚餐150"), segs2)
+
+        // 不可誤拆標準日期+品項+金額格式
+        val segsSingle = parser.splitMultiTransactionSegments("12/5 早餐 80")
+        assertEquals(1, segsSingle.size)
+    }
+
+    @Test
+    fun testHistoricalCategoryMemoryLearning() {
+        val history = listOf(
+            TransactionEntity(id = 1, itemNo = 1, date = "2026/12/1", title = "好市多", category = "D", income = null, expense = 3200.0, subtotal = -3200.0),
+            TransactionEntity(id = 2, itemNo = 2, date = "2026/12/10", title = "好市多", category = "D", income = null, expense = 1800.0, subtotal = -5000.0)
+        )
+        val res = parser.parseLocalNlp(
+            input = "好市多 1500",
+            hasApiKey = false,
+            language = AppLanguage.TRADITIONAL_CHINESE,
+            historicalTransactions = history
+        )
+        assertTrue(res.isValid)
+        assertEquals("D", res.category)
+
+        val customCats = listOf(CustomCategory(code = "CAT_PET", name = "寵物", isIncome = false, colorHex = "#FF9800"))
+        val resCustom = parser.parseLocalNlp(
+            input = "寵物飼料 650",
+            hasApiKey = false,
+            language = AppLanguage.TRADITIONAL_CHINESE,
+            customCategories = customCats
+        )
+        assertTrue(resCustom.isValid)
+        assertEquals("CAT_PET", resCustom.category)
+    }
+
+    @Test
+    fun testAiExecutionModesRouting(): Unit = kotlinx.coroutines.runBlocking {
+        val testParser = GeminiBookkeepingParser()
+        var nanoInvoked = false
+        testParser.onDeviceNanoProvider = { _, _ ->
+            nanoInvoked = true
+            ParsedTransaction(
+                date = "2026/12/22",
+                title = "地端測試便當",
+                category = "C",
+                income = null,
+                expense = 110.0,
+                aiResponse = "Nano OK",
+                isValid = true,
+                engineType = ParserEngineType.EDGE_NANO
+            )
+        }
+
+        // 1. PREFER_NANO 即使提供假 API Key 也應優先命中地端 Nano，不碰網路
+        val nanoRes = testParser.parseUserInput(
+            inputText = "便當110",
+            customApiKey = "fake-key-should-not-be-called",
+            executionMode = AiExecutionMode.PREFER_NANO
+        )
+        assertTrue(nanoInvoked)
+        assertEquals(ParserEngineType.EDGE_NANO, nanoRes.engineType)
+        assertEquals("地端測試便當", nanoRes.title)
+
+        // 2. OFFLINE_ONLY 當 Nano 不可用時，即使提供 API Key 也直接走本地離線引擎，絕不連網
+        testParser.onDeviceNanoProvider = null
+        val offlineRes = testParser.parseUserInput(
+            inputText = "早餐 65 元",
+            customApiKey = "fake-key-should-not-be-called",
+            executionMode = AiExecutionMode.OFFLINE_ONLY
+        )
+        assertTrue(offlineRes.isValid)
+        assertEquals(ParserEngineType.LOCAL_NLP, offlineRes.engineType)
+        assertEquals("早餐", offlineRes.title)
+        assertEquals(65.0, offlineRes.expense ?: 0.0, 0.001)
     }
 }

@@ -4,16 +4,15 @@ import android.content.Context
 import android.util.Log
 import com.example.data.model.ExchangeTimeRange
 import com.example.data.model.HistoricalRatePoint
+import com.example.util.NetworkClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 
 data class ExchangeRateResult(
     val baseCode: String,
@@ -27,10 +26,7 @@ class CurrencyRepository(private val context: Context) {
 
     private val prefs = context.getSharedPreferences("mymoneykeep_currency_cache", Context.MODE_PRIVATE)
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .build()
+    private val client = NetworkClient.withTimeouts(connectSec = 12, readSec = 12)
 
     suspend fun getExchangeRates(baseCode: String, forceRefresh: Boolean = false): ExchangeRateResult = withContext(Dispatchers.IO) {
         val uppercaseBase = baseCode.uppercase()

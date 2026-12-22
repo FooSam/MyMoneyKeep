@@ -30,6 +30,9 @@ import androidx.compose.ui.unit.sp
 import android.app.Activity
 import com.example.R
 import com.example.data.model.CustomCategory
+import com.example.data.network.AiExecutionMode
+import com.example.data.network.AiModelManager
+import com.example.data.network.NanoFeatureStatus
 import com.example.ui.viewmodel.AppCurrency
 import com.example.ui.viewmodel.AppLanguage
 import com.example.ui.viewmodel.AppStyleTheme
@@ -57,6 +60,17 @@ fun SyncScreen(viewModel: BookkeepingViewModel) {
     val selectedStyleTheme by viewModel.selectedStyleTheme.collectAsState()
     val customCategories by viewModel.customCategories.collectAsState()
     val showHomeBalance by viewModel.showHomeBalance.collectAsState()
+    val aiModels by viewModel.aiModels.collectAsState()
+    val selectedAiModelId by viewModel.selectedAiModelId.collectAsState()
+    val aiExecutionMode by viewModel.aiExecutionMode.collectAsState()
+    val activeAiModelName by viewModel.activeAiModelName.collectAsState()
+    val lastAiModelSyncTime by viewModel.lastAiModelSyncTime.collectAsState()
+    val isSyncingAiModels by viewModel.isSyncingAiModels.collectAsState()
+    val aiModelSyncStatusMsg by viewModel.aiModelSyncStatusMsg.collectAsState()
+    val nanoStatus by viewModel.nanoStatus.collectAsState()
+    val nanoDownloadProgress by viewModel.nanoDownloadProgress.collectAsState()
+    var aiModelDropdownExpanded by remember { mutableStateOf(false) }
+    var aiExecutionModeDropdownExpanded by remember { mutableStateOf(false) }
 
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     var versionClickCount by remember { mutableIntStateOf(0) }
@@ -752,17 +766,204 @@ fun SyncScreen(viewModel: BookkeepingViewModel) {
                                     modifier = Modifier.fillMaxWidth()
                                 )
 
-                                Button(
-                                    onClick = {
-                                        viewModel.syncManager.updateGeminiApiKey(customApiKeyInput)
-                                        Toast.makeText(context, context.getString(R.string.sync_toast_key_saved), Toast.LENGTH_SHORT).show()
-                                    },
+                                Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Default.Key, contentDescription = "Save Key", modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(stringResource(R.string.sync_btn_save_key))
+                                    Button(
+                                        onClick = {
+                                            viewModel.syncManager.updateGeminiApiKey(customApiKeyInput)
+                                            Toast.makeText(context, context.getString(R.string.sync_toast_key_saved), Toast.LENGTH_SHORT).show()
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(44.dp),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Icon(Icons.Default.Key, contentDescription = "Save Key", modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(stringResource(R.string.sync_btn_save_key), maxLines = 1)
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            viewModel.syncAndTestAiModels(customApiKeyInput)
+                                        },
+                                        enabled = !isSyncingAiModels && customApiKeyInput.isNotBlank(),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(44.dp),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        if (isSyncingAiModels) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                        } else {
+                                            Icon(Icons.Default.Refresh, contentDescription = "Sync Models", modifier = Modifier.size(16.dp))
+                                        }
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(stringResource(R.string.sync_btn_update_ai_models), maxLines = 1)
+                                    }
+                                }
+
+                                // 目前生效模型與同步狀態
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.sync_ai_active_model_format,
+                                            activeAiModelName,
+                                            lastAiModelSyncTime.ifBlank { stringResource(R.string.sync_ai_not_synced_yet) }
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (!aiModelSyncStatusMsg.isNullOrBlank()) {
+                                        Text(
+                                            text = aiModelSyncStatusMsg!!,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+
+                                // AI 執行模式切換 (自動三軌 / 優先地端 Nano / 純離線模式)
+                                val executionModeLabel = when (aiExecutionMode) {
+                                    AiExecutionMode.AUTO -> stringResource(R.string.sync_ai_exec_mode_auto)
+                                    AiExecutionMode.PREFER_NANO -> stringResource(R.string.sync_ai_exec_mode_prefer_nano)
+                                    AiExecutionMode.OFFLINE_ONLY -> stringResource(R.string.sync_ai_exec_mode_offline_only)
+                                }
+                                val executionModeHint = when (aiExecutionMode) {
+                                    AiExecutionMode.AUTO -> stringResource(R.string.sync_ai_exec_mode_auto_desc)
+                                    AiExecutionMode.PREFER_NANO -> stringResource(R.string.sync_ai_exec_mode_prefer_nano_desc)
+                                    AiExecutionMode.OFFLINE_ONLY -> stringResource(R.string.sync_ai_exec_mode_offline_only_desc)
+                                }
+
+                                ExposedDropdownMenuBox(
+                                    expanded = aiExecutionModeDropdownExpanded,
+                                    onExpandedChange = { aiExecutionModeDropdownExpanded = !aiExecutionModeDropdownExpanded }
+                                ) {
+                                    OutlinedTextField(
+                                        value = executionModeLabel,
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = { Text(stringResource(R.string.sync_ai_exec_mode_label)) },
+                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = aiExecutionModeDropdownExpanded) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .menuAnchor()
+                                    )
+                                    ExposedDropdownMenu(
+                                        expanded = aiExecutionModeDropdownExpanded,
+                                        onDismissRequest = { aiExecutionModeDropdownExpanded = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.sync_ai_exec_mode_auto)) },
+                                            onClick = {
+                                                viewModel.setAiExecutionMode(AiExecutionMode.AUTO)
+                                                aiExecutionModeDropdownExpanded = false
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.sync_ai_exec_mode_prefer_nano)) },
+                                            onClick = {
+                                                viewModel.setAiExecutionMode(AiExecutionMode.PREFER_NANO)
+                                                aiExecutionModeDropdownExpanded = false
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.sync_ai_exec_mode_offline_only)) },
+                                            onClick = {
+                                                viewModel.setAiExecutionMode(AiExecutionMode.OFFLINE_ONLY)
+                                                aiExecutionModeDropdownExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = executionModeHint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                // 模型選擇下拉選單 (自動 / 手動指定)
+                                val selectedModelLabel = if (selectedAiModelId == AiModelManager.AUTO_MODEL_VALUE) {
+                                    stringResource(R.string.sync_ai_model_auto)
+                                } else {
+                                    aiModels.find { it.modelId == selectedAiModelId }?.displayName ?: selectedAiModelId
+                                }
+
+                                ExposedDropdownMenuBox(
+                                    expanded = aiModelDropdownExpanded,
+                                    onExpandedChange = { aiModelDropdownExpanded = !aiModelDropdownExpanded }
+                                ) {
+                                    OutlinedTextField(
+                                        value = selectedModelLabel,
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = { Text(stringResource(R.string.sync_ai_model_selector_label)) },
+                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = aiModelDropdownExpanded) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .menuAnchor()
+                                    )
+                                    ExposedDropdownMenu(
+                                        expanded = aiModelDropdownExpanded,
+                                        onDismissRequest = { aiModelDropdownExpanded = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.sync_ai_model_auto)) },
+                                            onClick = {
+                                                viewModel.selectAiModel(AiModelManager.AUTO_MODEL_VALUE)
+                                                aiModelDropdownExpanded = false
+                                            }
+                                        )
+                                        aiModels.forEach { model ->
+                                            DropdownMenuItem(
+                                                text = { Text("${model.displayName} (${model.modelId})") },
+                                                onClick = {
+                                                    viewModel.selectAiModel(model.modelId)
+                                                    aiModelDropdownExpanded = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+
+                                // 地端離線 Gemini Nano (AICore) 狀態列
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.sync_nano_title),
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                        )
+                                        val nanoStatusLabel = when (nanoStatus) {
+                                            NanoFeatureStatus.AVAILABLE -> stringResource(R.string.sync_nano_status_available)
+                                            NanoFeatureStatus.DOWNLOADABLE -> stringResource(R.string.sync_nano_status_downloadable)
+                                            NanoFeatureStatus.DOWNLOADING -> nanoDownloadProgress ?: stringResource(R.string.sync_nano_status_downloading)
+                                            NanoFeatureStatus.UNAVAILABLE -> stringResource(R.string.sync_nano_status_unavailable)
+                                        }
+                                        Text(
+                                            text = nanoStatusLabel,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (nanoStatus == NanoFeatureStatus.DOWNLOADABLE) {
+                                        OutlinedButton(
+                                            onClick = { viewModel.downloadNanoModel() },
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Text(stringResource(R.string.sync_nano_btn_download), maxLines = 1)
+                                        }
+                                    }
                                 }
                             }
                         }

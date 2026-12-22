@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.db.AppDatabase
+import com.example.data.model.AiModelConfigEntity
 import com.example.data.model.CategoryType
 import com.example.data.model.ChatSender
 import com.example.data.model.CurrencyInfo
@@ -14,8 +15,12 @@ import com.example.data.model.FinancialChatMessage
 import com.example.data.model.HistoricalRatePoint
 import com.example.data.model.SupportedCurrencies
 import com.example.data.model.TransactionEntity
+import com.example.data.network.AiExecutionMode
+import com.example.data.network.AiModelManager
 import com.example.data.network.GeminiBookkeepingParser
 import com.example.data.network.GeminiChatAgent
+import com.example.data.network.GeminiNanoProvider
+import com.example.data.network.NanoFeatureStatus
 import com.example.data.network.ParsedTransaction
 import com.example.data.repository.CurrencyRepository
 import com.example.data.repository.TransactionRepository
@@ -133,22 +138,124 @@ class BookkeepingViewModel(application: Application) : AndroidViewModel(applicat
             initialValue = emptyList()
         )
 
-    private val parser = GeminiBookkeepingParser()
-    private val chatAgent = GeminiChatAgent()
+    val aiModelManager = AiModelManager(application, db.aiModelConfigDao())
+    val geminiNanoProvider = GeminiNanoProvider()
+
+    val aiModels: StateFlow<List<AiModelConfigEntity>> = aiModelManager.observeModels()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = AiModelManager.DEFAULT_SEED_MODELS
+        )
+
+    private val _selectedAiModelId = MutableStateFlow(aiModelManager.getManualModelId())
+    val selectedAiModelId: StateFlow<String> = _selectedAiModelId
+
+    private val _aiExecutionMode = MutableStateFlow(aiModelManager.getExecutionMode())
+    val aiExecutionMode: StateFlow<AiExecutionMode> = _aiExecutionMode
+
+    private val _activeAiModelName = MutableStateFlow(aiModelManager.getLastActiveModel())
+    val activeAiModelName: StateFlow<String> = _activeAiModelName
+
+    private val _lastAiModelSyncTime = MutableStateFlow(aiModelManager.getLastSyncTimeFormatted())
+    val lastAiModelSyncTime: StateFlow<String> = _lastAiModelSyncTime
+
+    private val _isSyncingAiModels = MutableStateFlow(false)
+    val isSyncingAiModels: StateFlow<Boolean> = _isSyncingAiModels
+
+    private val _aiModelSyncStatusMsg = MutableStateFlow<String?>(null)
+    val aiModelSyncStatusMsg: StateFlow<String?> = _aiModelSyncStatusMsg
+
+    private val _nanoStatus = MutableStateFlow(NanoFeatureStatus.UNAVAILABLE)
+    val nanoStatus: StateFlow<NanoFeatureStatus> = _nanoStatus
+
+    private val _nanoDownloadProgress = MutableStateFlow<String?>(null)
+    val nanoDownloadProgress: StateFlow<String?> = _nanoDownloadProgress
+
+    val frequentQuickItems: StateFlow<List<String>> = allTransactions.map { list ->
+        val topFromHistory = list
+            .map { it.title.trim() }
+            .filter { it.isNotBlank() && it.length <= 10 }
+            .groupingBy { it }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .map { it.key }
+            .take(6)
+
+        if (topFromHistory.size >= 3) {
+            topFromHistory
+        } else {
+            val defaults = listOf("早餐", "午餐", "晚餐", "咖啡", "加油", "飲料")
+            (topFromHistory + defaults).distinct().take(6)
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = listOf("早餐", "午餐", "晚餐", "咖啡", "加油", "飲料")
+    )
+
+    private val parser = GeminiBookkeepingParser(aiModelManager)
+    private val chatAgent = GeminiChatAgent(aiModelManager)
+
+    fun selectAiModel(modelId: String) {
+        aiModelManager.setManualModelId(modelId)
+        _selectedAiModelId.value = aiModelManager.getManualModelId()
+    }
+
+    fun setAiExecutionMode(mode: AiExecutionMode) {
+        aiModelManager.setExecutionMode(mode)
+        _aiExecutionMode.value = mode
+    }
+
+    fun syncAndTestAiModels(apiKey: String) {
+        viewModelScope.launch {
+            _isSyncingAiModels.value = true
+            _aiModelSyncStatusMsg.value = null
+            try {
+                val cleanKey = apiKey.trim()
+                if (cleanKey.isNotBlank()) {
+                    syncManager.updateGeminiApiKey(cleanKey)
+                }
+                val result = aiModelManager.syncModelsIfNeeded(cleanKey, force = true)
+                _activeAiModelName.value = aiModelManager.getLastActiveModel()
+                _lastAiModelSyncTime.value = aiModelManager.getLastSyncTimeFormatted()
+                _aiModelSyncStatusMsg.value = result.message
+            } finally {
+                _isSyncingAiModels.value = false
+            }
+        }
+    }
+
+    fun refreshNanoStatus() {
+        viewModelScope.launch {
+            _nanoStatus.value = geminiNanoProvider.checkStatus()
+        }
+    }
+
+    fun downloadNanoModel() {
+        viewModelScope.launch {
+            _nanoStatus.value = NanoFeatureStatus.DOWNLOADING
+            val ok = geminiNanoProvider.downloadModel { progress ->
+                _nanoDownloadProgress.value = progress
+            }
+            _nanoStatus.value = if (ok) NanoFeatureStatus.AVAILABLE else geminiNanoProvider.checkStatus()
+        }
+    }
 
     private fun isFinancialQuestion(text: String): Boolean {
         val q = text.trim()
-        val questionKeywords = listOf("多少", "嗎", "建議", "分析", "結餘", "花費", "支出", "收入", "算", "統計", "理財", "怎麼辦", "太高", "太低", "最近")
+        val strictQuestionKeywords = listOf(
+            "多少", "嗎", "建議", "分析", "結餘", "統計", "理財", "怎麼辦",
+            "太高", "太低", "排行", "最多", "最高", "最貴", "平均", "比較", "對比", "前3", "前三"
+        )
         val hasQuestionMark = q.contains("？") || q.contains("?")
-        // If it lacks numbers, it's very likely a question or chat (since transactions need amounts)
         val hasNumbers = q.any { it.isDigit() } || q.contains("萬") || q.contains("千") || q.contains("百") || q.contains("十")
 
         if (hasQuestionMark) return true
+        if (strictQuestionKeywords.any { q.contains(it) }) return true
         if (!hasNumbers) return true
 
-        for (kw in questionKeywords) {
-            if (q.contains(kw)) return true
-        }
         return false
     }
 
@@ -170,8 +277,12 @@ class BookkeepingViewModel(application: Application) : AndroidViewModel(applicat
                 transactions = allTransactions.value,
                 currency = _selectedCurrency.value,
                 language = _selectedLanguage.value,
-                chatHistory = history
+                chatHistory = history,
+                customCategories = _customCategories.value,
+                executionMode = _aiExecutionMode.value
             )
+            _activeAiModelName.value = aiModelManager.getLastActiveModel()
+            _lastAiModelSyncTime.value = aiModelManager.getLastSyncTimeFormatted()
             val aiMsg = ChatMessage(
                 sender = "AI", 
                 text = answer,
@@ -416,8 +527,25 @@ class BookkeepingViewModel(application: Application) : AndroidViewModel(applicat
         // 預設目標幣別依據使用者設定之記帳幣別
         _targetCurrency.value = SupportedCurrencies.findByCode(matchedCurrency.code)
 
+        // 接線地端 Gemini Nano (AICore) 第二軌解析器
+        parser.onDeviceNanoProvider = { inputText, lang ->
+            geminiNanoProvider.parseTransaction(inputText, lang)
+        }
+
         viewModelScope.launch {
             repository.checkAndSeedInitialData()
+        }
+        viewModelScope.launch {
+            aiModelManager.ensureSeeded()
+            val savedKey = syncManager.accountState.value.geminiApiKey
+            if (savedKey.isNotBlank()) {
+                aiModelManager.syncModelsIfNeeded(savedKey, force = false)
+                _activeAiModelName.value = aiModelManager.getLastActiveModel()
+                _lastAiModelSyncTime.value = aiModelManager.getLastSyncTimeFormatted()
+            }
+        }
+        viewModelScope.launch {
+            _nanoStatus.value = geminiNanoProvider.checkStatus()
         }
         viewModelScope.launch {
             refreshExchangeRates(force = false)
@@ -646,10 +774,61 @@ class BookkeepingViewModel(application: Application) : AndroidViewModel(applicat
                     // Route to AI Chat Agent
                     handleFinancialQuestion(text)
                 } else {
-                    // Route to Transaction Parser
+                    // Route to Transaction Parser (支援單筆與多筆拆解記帳、自訂類別與歷史分類記憶)
                     val customKey = syncManager.accountState.value.geminiApiKey
                     val currentLang = _selectedLanguage.value
-                    val result = parser.parseUserInput(text, customApiKey = customKey, language = currentLang)
+                    val results = parser.parseMultipleUserInputs(
+                        inputText = text,
+                        customApiKey = customKey,
+                        language = currentLang,
+                        customCategories = _customCategories.value,
+                        historicalTransactions = allTransactions.value,
+                        executionMode = _aiExecutionMode.value
+                    )
+                    _activeAiModelName.value = aiModelManager.getLastActiveModel()
+                    _lastAiModelSyncTime.value = aiModelManager.getLastSyncTimeFormatted()
+
+                    if (results.size > 1) {
+                        var lastCreated: TransactionEntity? = null
+                        val lines = mutableListOf<String>()
+                        for (item in results) {
+                            if (!item.isValid) continue
+                            val newId = repository.insertTransaction(
+                                date = item.date,
+                                title = item.title,
+                                category = item.category,
+                                income = item.income,
+                                expense = item.expense
+                            )
+                            lastCreated = TransactionEntity(
+                                id = newId,
+                                itemNo = 0,
+                                date = item.date,
+                                title = item.title,
+                                category = item.category,
+                                income = item.income,
+                                expense = item.expense,
+                                subtotal = 0.0,
+                                isSynced = false
+                            )
+                            val amt = (item.income ?: item.expense ?: 0.0).toInt()
+                            val sign = if ((item.income ?: 0.0) > 0) "+" else "-"
+                            lines.add("• ${item.date}【${item.title}】$sign$amt 元 (${item.category})")
+                        }
+                        if (lastCreated != null) {
+                            _lastAddedTransaction.value = lastCreated
+                            notifyWidgetUpdate()
+                            val summaryText = "✅ 已批次記錄 ${lines.size} 筆：\n${lines.joinToString("\n")}"
+                            _chatMessages.value = _chatMessages.value + ChatMessage(
+                                sender = "AI",
+                                text = summaryText,
+                                parsedTransaction = results.last()
+                            )
+                        }
+                        return@launch
+                    }
+
+                    val result = results.first()
 
                     if (result.isValid) {
                         val isModify = result.isUpdate || parser.isModifyIntent(text)

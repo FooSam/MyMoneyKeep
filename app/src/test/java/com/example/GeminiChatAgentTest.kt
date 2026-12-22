@@ -2,6 +2,8 @@ package com.example
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.data.model.TransactionEntity
+import com.example.data.network.AiExecutionMode
+import com.example.data.network.AiModelManager
 import com.example.data.network.GeminiChatAgent
 import com.example.ui.viewmodel.AppCurrency
 import org.junit.Assert.assertEquals
@@ -117,13 +119,61 @@ class GeminiChatAgentTest {
     @Test
     fun testCandidateModels() {
         val models = GeminiChatAgent.CANDIDATE_MODELS
+        assertEquals(AiModelManager.DEFAULT_SEED_MODEL_IDS, models)
         assertEquals("gemini-3.8-flash", models.first())
-        assertEquals("gemini-3.0-flash", models.last())
-        assertTrue(models.contains("gemini-3.7-flash"))
-        assertTrue(models.contains("gemini-3.6-flash"))
-        assertTrue(models.contains("gemini-3.5-flash"))
-        assertTrue(models.contains("gemini-3.1-flash"))
+        assertTrue(models.contains("gemini-4-neon"))
+        assertTrue(models.contains("gemini-3.5-flash-lite"))
         assertFalse(models.contains("gemini-2.5-flash"))
-        assertEquals(6, models.size)
+    }
+
+    @Test
+    fun testOfflineLocalIntentQueryEngine() {
+        val cal = Calendar.getInstance()
+        val y = cal.get(Calendar.YEAR)
+        val m = cal.get(Calendar.MONTH) + 1
+        val prevCal = (cal.clone() as Calendar).apply { add(Calendar.MONTH, -1) }
+        val py = prevCal.get(Calendar.YEAR)
+        val pm = prevCal.get(Calendar.MONTH) + 1
+
+        val txs = listOf(
+            // 故意混用連字號日期格式驗證 DateUtils 相容性
+            TransactionEntity(id = 1, itemNo = 1, date = "$y-$m-02", title = "早餐蛋餅", category = "C", income = null, expense = 65.0, subtotal = -65.0),
+            TransactionEntity(id = 2, itemNo = 2, date = "$y/$m/5", title = "早餐三明治", category = "C", income = null, expense = 85.0, subtotal = -150.0),
+            TransactionEntity(id = 3, itemNo = 3, date = "$y/$m/6", title = "房租", category = "B", income = null, expense = 15000.0, subtotal = -15150.0),
+            TransactionEntity(id = 4, itemNo = 4, date = "$py/$pm/10", title = "房租", category = "B", income = null, expense = 14000.0, subtotal = -14000.0)
+        )
+
+        // 1. 特定品項查詢
+        val breakfastAns = chatAgent.buildLocalOfflineAdvice("本月早餐花了多少", txs, AppCurrency.TWD, hasApiKey = false)
+        assertTrue(breakfastAns.contains("早餐"))
+        assertTrue(breakfastAns.contains("NT$150"))
+        assertTrue(breakfastAns.contains("2 筆"))
+
+        // 2. 最大筆支出排行
+        val topAns = chatAgent.buildLocalOfflineAdvice("本月最大筆支出排行", txs, AppCurrency.TWD, hasApiKey = false)
+        assertTrue(topAns.contains("Top"))
+        assertTrue(topAns.contains("房租"))
+        assertTrue(topAns.contains("NT$15000"))
+
+        // 3. 與上個月比較
+        val compareAns = chatAgent.buildLocalOfflineAdvice("比較上個月支出", txs, AppCurrency.TWD, hasApiKey = false)
+        assertTrue(compareAns.contains("本月 vs 上個月"))
+        assertTrue(compareAns.contains("NT$15150"))
+        assertTrue(compareAns.contains("NT$14000"))
+    }
+
+    @Test
+    fun testOfflineOnlyExecutionModeSkipsCloud(): Unit = kotlinx.coroutines.runBlocking {
+        val ans = chatAgent.askFinancialAdvisor(
+            userQuestion = "幫我分析這個月的花費",
+            customApiKey = "fake-key-must-be-ignored",
+            transactions = emptyList(),
+            currency = AppCurrency.TWD,
+            language = com.example.ui.viewmodel.AppLanguage.TRADITIONAL_CHINESE,
+            chatHistory = emptyList(),
+            executionMode = AiExecutionMode.OFFLINE_ONLY
+        )
+        assertTrue(ans.contains("財務速覽"))
+        assertTrue(ans.contains("離線規則模式"))
     }
 }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -65,6 +66,7 @@ fun HomeScreen(viewModel: BookkeepingViewModel) {
     val selectedCurrency by viewModel.selectedCurrency.collectAsState()
     val showHomeBalance by viewModel.showHomeBalance.collectAsState()
     val currentMonthBalance by viewModel.currentMonthBalance.collectAsState()
+    val frequentQuickItems by viewModel.frequentQuickItems.collectAsState()
     val warningToastEvent by viewModel.warningToastEvent.collectAsState()
     val listState = rememberLazyListState()
 
@@ -340,6 +342,31 @@ fun HomeScreen(viewModel: BookkeepingViewModel) {
                         }
         
                         Spacer(modifier = Modifier.height(12.dp))
+                    }
+                }
+
+                // 離線與常用快速記帳膠囊（點擊帶入品項，只需補金額即可秒記）
+                if (frequentQuickItems.isNotEmpty()) {
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(frequentQuickItems) { item ->
+                            SuggestionChip(
+                                onClick = {
+                                    viewModel.updateChatInput("$item ")
+                                },
+                                label = {
+                                    Text(
+                                        text = item,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1
+                                    )
+                                }
+                            )
+                        }
                     }
                 }
 
